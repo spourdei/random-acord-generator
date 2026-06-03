@@ -1,0 +1,16 @@
+# Generated outputs
+acord-filled-*.pdf
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+dist/
+*.egg-info/
+
+# macOS
+.DS_Store
+
+# Poetry
+# (keep poetry.lock for reproducible installs)

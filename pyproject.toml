@@ -1,0 +1,18 @@
+[tool.poetry]
+name = "acord-filler"
+version = "0.1.0"
+description = "Populate ACORD 125 PDF templates with random but realistic US data"
+authors = ["Federato"]
+readme = "README.md"
+
+[tool.poetry.dependencies]
+python = "^3.10"
+pypdf = "^4.3"
+faker = "^25.0"
+
+[tool.poetry.scripts]
+acord-filler = "acord_filler.main:main"
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"
