@@ -50,17 +50,18 @@ def fake_agency() -> dict:
     return {"name": name, "address": address}
 
 
-def fake_us_address() -> dict:
+def fake_us_address(state: str | None = None) -> dict:
+    st = (state or fake.state_abbr(include_territories=False)).upper()
     return {
         "street": fake.street_address(),
         "city": fake.city(),
-        "state": fake.state_abbr(),
-        "zip": fake.zipcode(),
+        "state": st,
+        "zip": fake.zipcode_in_state(st),  # zip actually matches the state
     }
 
 
-def fake_mailing_address() -> str:
-    a = fake_us_address()
+def fake_mailing_address(state: str | None = None) -> str:
+    a = fake_us_address(state)
     return f"{a['street']}, {a['city']}, {a['state']} {a['zip']}"
 
 
@@ -114,16 +115,16 @@ def fill_pdf(template_path: Path, output_path: Path, data: dict[str, str]) -> No
 # Data generation
 # ---------------------------------------------------------------------------
 
-def build_data() -> tuple:
+def build_data(state: str | None = None) -> tuple:
     agency = fake_agency()
     today = date.today().strftime("%m/%d/%Y")
 
     applicant_name = fake.company()
-    applicant_address = fake_mailing_address()
+    applicant_address = fake_mailing_address(state)
     fein = random_fein()
 
     num_locations = random.randint(1, 4)
-    locations = [fake_us_address() for _ in range(num_locations)]
+    locations = [fake_us_address(state) for _ in range(num_locations)]
 
     fields: dict[str, str] = {
         # Agency — name + full address packed into one field (no separate address field in this form)
@@ -176,6 +177,11 @@ def main() -> None:
         default=None,
         help="Random seed for reproducible output",
     )
+    parser.add_argument(
+        "--state",
+        default=None,
+        help="Two-letter state code (e.g. CA, TX) — all addresses will be in this state",
+    )
     args = parser.parse_args()
 
     if args.seed is not None:
@@ -192,7 +198,7 @@ def main() -> None:
     output = Path(output_name)
 
     print("Generating random data...")
-    fields, num_locations, agency, applicant, fein, locations = build_data()
+    fields, num_locations, agency, applicant, fein, locations = build_data(args.state)
 
     print(f"  Agency    : {agency['name']}")
     print(f"             {agency['address']}")
