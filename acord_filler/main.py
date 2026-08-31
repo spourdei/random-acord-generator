@@ -10,6 +10,7 @@ Uses:
 from __future__ import annotations
 
 import argparse
+import io
 import random
 import sys
 import warnings
@@ -21,7 +22,7 @@ warnings.filterwarnings("ignore", message="Font dictionary.*not found")
 
 from faker import Faker
 from pypdf import PdfReader, PdfWriter
-from pypdf.generic import NameObject, BooleanObject, create_string_object
+from reportlab.pdfgen import canvas
 
 fake = Faker("en_US")
 Faker.seed()  # fully random each run
@@ -69,43 +70,60 @@ def fake_mailing_address(state: str | None = None) -> str:
 # PDF form filling
 # ---------------------------------------------------------------------------
 
-def _set_need_appearances(writer: PdfWriter) -> None:
-    """
-    Tell PDF viewers to regenerate field appearances so filled text is visible.
-    Without this, some viewers hide typed values.
-    """
-    try:
-        catalog = writer._root_object
-        if "/AcroForm" not in catalog:
-            return
-        acroform = catalog["/AcroForm"].get_object()
-        acroform.update({NameObject("/NeedAppearances"): BooleanObject(True)})
-    except Exception:
-        pass  # non-fatal
+FONT = "Helvetica"
+FONT_SIZE = 8
+LINE_HEIGHT = 9
 
 
 def fill_pdf(template_path: Path, output_path: Path, data: dict[str, str]) -> None:
     """
-    Fill PDF form fields by directly updating annotation /V entries.
-    This is more reliable than update_page_form_field_values for PDFs
-    whose fields lack pre-built appearance streams.
+    Flatten values into the PDF: draw each value as real page text at its
+    form field's rectangle, then drop the AcroForm.
+
+    This makes the output renderer-independent — any viewer, text extractor,
+    or downstream ingestion system sees the values as ordinary page content,
+    rather than relying on the viewer to regenerate form-field appearances.
     """
     reader = PdfReader(str(template_path))
     writer = PdfWriter()
-    writer.append(reader)
 
-    for page in writer.pages:
-        if "/Annots" not in page:
-            continue
-        for annot_ref in page["/Annots"]:
-            annot = annot_ref.get_object()
-            field_name = str(annot.get("/T", ""))
-            if field_name in data:
-                annot.update({
-                    NameObject("/V"): create_string_object(data[field_name])
-                })
+    for page in reader.pages:
+        mb = page.mediabox
+        pw, ph = float(mb.width), float(mb.height)
 
-    _set_need_appearances(writer)
+        buf = io.BytesIO()
+        c = canvas.Canvas(buf, pagesize=(pw, ph))
+        c.setFont(FONT, FONT_SIZE)
+
+        if "/Annots" in page:
+            for annot_ref in page["/Annots"]:
+                annot = annot_ref.get_object()
+                field_name = str(annot.get("/T", ""))
+                if field_name in data and "/Rect" in annot:
+                    x0, y0, x1, y1 = [float(v) for v in annot["/Rect"]]
+                    x = min(x0, x1) + 2
+                    lines = data[field_name].split("\n")
+                    if len(lines) == 1:
+                        # vertically center single-line values in the field box
+                        y = min(y0, y1) + (abs(y1 - y0) - FONT_SIZE) / 2 + 1
+                        c.drawString(x, y, lines[0])
+                    else:
+                        # stack multi-line values from the top of the box
+                        y = max(y0, y1) - LINE_HEIGHT
+                        for line in lines:
+                            c.drawString(x, y, line)
+                            y -= LINE_HEIGHT
+
+        c.save()
+        buf.seek(0)
+        overlay = PdfReader(buf).pages[0]
+        page.merge_page(overlay)
+        writer.add_page(page)
+
+    # Remove the interactive form so no empty widgets remain
+    root = writer._root_object
+    if "/AcroForm" in root:
+        del root["/AcroForm"]
 
     with open(output_path, "wb") as f:
         writer.write(f)
